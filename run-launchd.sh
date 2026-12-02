@@ -124,6 +124,10 @@ fi
 # voice (fails closed to deterministic copy). MP_SITE_STORY_WRITER=off to disable.
 export MP_SITE_STORY_WRITER="${MP_SITE_STORY_WRITER:-claude}"
 
+# Scheduled runs also post each new issue to the company site after the Fly
+# sync (orchestrator/company_site.py). MP_COMPANY_SITE=off to disable.
+export MP_COMPANY_SITE="${MP_COMPANY_SITE:-on}"
+
 /Users/taylerramsay/Projects/mindpattern-v3/.venv/bin/python3 run.py "${RUN_ARGS[@]}" "$@"
 EXIT_CODE=$?
 

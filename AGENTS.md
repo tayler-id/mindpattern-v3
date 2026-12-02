@@ -131,7 +131,7 @@ Use `pnpm dev --hostname 127.0.0.1 --port 3010` during normal interactive UI dev
 
 ## Safety and ownership boundaries
 
-- Do not run the full live pipeline, send newsletters, post to social media, connect a live Slack bot, deploy Fly/Vercel, alter launchd, or enable live providers unless the task explicitly authorizes it.
+- Do not run the full live pipeline, send newsletters, post to social media, post to the company site (`MP_COMPANY_SITE=on`, see `docs/runbooks/2026-12-01-company-site-post.md`), connect a live Slack bot, deploy Fly/Vercel, alter launchd, or enable live providers unless the task explicitly authorizes it.
 - Ask before adding dependencies, changing database or KG schemas, or changing a frontend-consumed API response shape.
 - Preserve unrelated files under `data/`, `reports/`, and local identity or editorial state. Never clean or rewrite them as incidental work.
 - Never commit secrets, `.env`, credentials, PII, databases, `users.json`, `social-config.json`, logs, or generated reports.

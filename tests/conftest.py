@@ -207,3 +207,16 @@ def no_real_model_cli(tmp_path, monkeypatch):
         script.write_text(f"#!/bin/sh\necho 'tests must not run the real {name} CLI' >&2\nexit 97\n")
         script.chmod(0o755)
     monkeypatch.setenv("PATH", f"{guard}:{os.environ.get('PATH', '')}")
+
+
+@pytest.fixture(autouse=True)
+def company_site_post_off(tmp_path, monkeypatch):
+    """The company site post is off in tests, and its clone path and repository
+    point into the test's temp folder. The step pushes to GitHub through git and
+    gh subprocesses, which the socket guard above cannot see. A shell that
+    exports MP_COMPANY_SITE=on would otherwise let any sync-phase test reach it.
+    A test that needs the step turns it on with fakes.
+    """
+    monkeypatch.delenv("MP_COMPANY_SITE", raising=False)
+    monkeypatch.setenv("MP_COMPANY_SITE_DIR", str(tmp_path / "company-site-clone"))
+    monkeypatch.setenv("MP_COMPANY_SITE_REPO", str(tmp_path / "no-such-remote.git"))
