@@ -13,7 +13,7 @@ Merging this change into `main` turned the step on for scheduled runs, because `
 3. It fetches `develop`, drops anything an earlier run left in the clone, and starts a branch named `newsletter/<date>-<suffix>` from `origin/develop`.
 4. It runs the site's command, `node tools/newsletter/refresh.mjs <reports folder> --report <file>`. The command reads `reports/<user>` and never writes to it.
 5. It reads `git status`. No change means there is nothing to post, and the run stops here.
-6. It checks every changed path against the list the site allows. A path outside that list stops the run before the commit.
+6. It checks every changed path against the list the site allows: the Writing page, the issue pages, the page that lists every issue (`writing/issues.html`), and the story pages (`writing/stories/<slug>.html`), each under `site/pages/` and `public/`. A path outside that list stops the run before the commit.
 7. It commits, pushes the branch, closes its own older open pull requests into `develop`, and opens a new pull request into `develop`.
 8. It waits up to 15 minutes for the required checks. The check named `Test` must report a pass. Then it squash-merges and deletes the branch.
 9. It reads `https://preview.intrepidrhino.com/writing/mindpattern-<newest>.html` for up to 8 minutes, until the page names that path in its canonical link. A 200 alone does not count, because the site answers a missing path with its home page.

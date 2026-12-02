@@ -53,6 +53,8 @@ OWNER_MARKER = "mindpattern-company-site"
 REFRESH_SCRIPT = "tools/newsletter/refresh.mjs"
 
 _ISO_DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+# A story's slug, as the site's import accepts it.
+_STORY_SLUG = r"[a-z0-9][a-z0-9-]{2,220}"
 
 # The site's contract, one pattern per line of it. A changed path that matches
 # none of these stops the run before the commit.
@@ -63,6 +65,11 @@ _ALLOWED_PATHS = tuple(
         r"public/writing\.html",
         rf"site/pages/writing/mindpattern-{_ISO_DATE}\.html",
         rf"public/writing/mindpattern-{_ISO_DATE}\.html",
+        # The page that lists every issue, and one page for each story.
+        r"site/pages/writing/issues\.html",
+        r"public/writing/issues\.html",
+        rf"site/pages/writing/stories/{_STORY_SLUG}\.html",
+        rf"public/writing/stories/{_STORY_SLUG}\.html",
         r"public/sitemap\.xml",
         r"public/llms\.txt",
     )

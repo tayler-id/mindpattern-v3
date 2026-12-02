@@ -34,6 +34,8 @@ SEED = {
     "public/writing.html": "list through 2026-11-30\n",
     "site/pages/writing/mindpattern-2026-11-30.html": "issue\n",
     "public/writing/mindpattern-2026-11-30.html": "issue\n",
+    "site/pages/writing/stories/2026-11-24-a-story-that-left-the-week.html": "story\n",
+    "public/writing/stories/2026-11-24-a-story-that-left-the-week.html": "story\n",
     "public/sitemap.xml": "<urlset/>\n",
     "public/llms.txt": "issues\n",
     "tools/newsletter/refresh.mjs": "// the tests never run this file\n",
@@ -526,6 +528,29 @@ def test_a_page_the_site_dropped_is_deleted_in_the_commit(site):
     assert "public/writing/mindpattern-2026-12-01.html" in tree
 
 
+def test_story_posts_and_the_list_of_every_issue_are_within_the_contract(site):
+    """A morning adds the day's stories, drops the stories of the day that left the week, and rewrites the list."""
+    new_story = "writing/stories/2026-12-01-agents-doubled-the-pull-requests.html"
+    old_story = "writing/stories/2026-11-24-a-story-that-left-the-week.html"
+    site.writes = {
+        **NEW_ISSUE,
+        "site/pages/writing/issues.html": "every issue through 2026-12-01\n",
+        "public/writing/issues.html": "every issue through 2026-12-01\n",
+        f"site/pages/{new_story}": "story\n",
+        f"public/{new_story}": "story\n",
+        f"site/pages/{old_story}": None,
+        f"public/{old_story}": None,
+    }
+
+    result = post_issue(RUN_DATE, site.reports)
+
+    assert result["status"] == "posted", result["reason"]
+    tree = git(site.remote, "ls-tree", "-r", "--name-only", site.pushed_branch()).splitlines()
+    assert f"public/{new_story}" in tree and f"site/pages/{new_story}" in tree
+    assert "public/writing/issues.html" in tree and "site/pages/writing/issues.html" in tree
+    assert f"public/{old_story}" not in tree and f"site/pages/{old_story}" not in tree
+
+
 def test_a_day_that_is_already_posted_changes_nothing(site):
     """The idempotency boundary. After the merge lands on develop, a rerun finds no diff."""
     post_issue(RUN_DATE, site.reports)
@@ -551,6 +576,13 @@ def test_a_day_that_is_already_posted_changes_nothing(site):
     "public/writing/mindpattern-2026-12-01/index.html",
     "tools/newsletter/refresh.mjs",
     "report.json",
+    "public/writing/stories/Agents-Doubled.html",
+    "public/writing/stories/ok.html",
+    "public/writing/stories/2026-12-01/a-story.html",
+    "site/pages/writing/stories/2026-12-01-a-story.html.bak",
+    "public/writing/stories.html",
+    "public/writing/issues/index.html",
+    "site/pages/writing/issues.html.bak",
 ])
 def test_a_path_outside_the_contract_stops_the_run_before_the_commit(site, stray):
     site.writes[stray] = "not part of the contract\n"
