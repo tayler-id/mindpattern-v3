@@ -16,7 +16,7 @@ Merging this change into `main` turned the step on for scheduled runs, because `
 6. It checks every changed path against the list the site allows. A path outside that list stops the run before the commit.
 7. It commits, pushes the branch, closes its own older open pull requests into `develop`, and opens a new pull request into `develop`.
 8. It waits up to 15 minutes for the required checks. The check named `Test` must report a pass. Then it squash-merges and deletes the branch.
-9. It asks `https://preview.intrepidrhino.com/writing/mindpattern-<newest>.html` for a 200 for up to 8 minutes.
+9. It reads `https://preview.intrepidrhino.com/writing/mindpattern-<newest>.html` for up to 8 minutes, until the page names that path in its canonical link. A 200 alone does not count, because the site answers a missing path with its home page.
 
 The step never pushes to `develop` or `main`, never opens a pull request into `main`, and never forces a push. Every command has a timeout, and the whole step stops after 30 minutes.
 
@@ -82,7 +82,7 @@ The step alerts the operator's Slack channel in the cases below. A clean post, a
 
 **The company site post for a date crashed.** The hook in the sync phase caught an error that the step did not handle. The pipeline log has the traceback.
 
-The result can also carry a warning without an alert. "did not answer 200 in time" means the merge succeeded and the preview did not serve the page within 8 minutes. Look at the preview deploy in the site's repository.
+The result can also carry a warning without an alert. "did not show the new issue in time" means the merge succeeded and the preview did not serve the page within 8 minutes. Look at the preview deploy in the site's repository.
 
 ## Known limits
 

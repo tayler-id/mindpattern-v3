@@ -24,6 +24,7 @@ from orchestrator.company_site import OWNER_MARKER, Timing, post_issue
 RUN_DATE = "2026-12-01"
 SLUG = "site-owner/company-site"
 PR_URL = f"https://github.com/{SLUG}/pull/45"
+HOME_PAGE = "the home page, which the site serves with a 200 for a path that is not there"
 TITLE = "Writing: MindPattern issue for December 1, 2026"
 REAL_SPAWN = company_site._spawn
 REAL_WHICH = shutil.which
@@ -166,12 +167,17 @@ class World:
             out = json.dumps({"headRefName": self.head, **self.view})
         return subprocess.CompletedProcess(argv, code, out, err if code else "")
 
-    def http_status(self, url, timeout):
+    def page_text(self, url, timeout):
         self.fetched.append(url)
         status = self.statuses[0]
         if len(self.statuses) > 1:
             self.statuses.pop(0)
-        return status
+        if status == HOME_PAGE:
+            return '<link rel="canonical" href="https://intrepidrhino.com/">'
+        if status != 200:
+            return None
+        path = url.split("intrepidrhino.com", 1)[1]
+        return f'<link rel="canonical" href="https://intrepidrhino.com{path}">'
 
     def story(self):
         return [verb(argv) for argv in self.calls]
@@ -275,7 +281,7 @@ def site(tmp_path, monkeypatch, site_template):
     monkeypatch.setattr(company_site, "_now", clock.now)
     monkeypatch.setattr(company_site, "_sleep", clock.sleep)
     monkeypatch.setattr(company_site, "_spawn", world)
-    monkeypatch.setattr(company_site, "_http_status", world.http_status)
+    monkeypatch.setattr(company_site, "_page_text", world.page_text)
     yield world
     world.assert_never_forced()
     assert all(timeout > 0 for timeout in world.timeouts), "a subprocess ran without a timeout"
@@ -752,18 +758,28 @@ def test_a_preview_that_never_answers_is_a_warning_not_a_failure(site):
 
     assert result["status"] == "posted" and result["success"] is True
     assert result["live"] is False
-    assert "did not answer 200" in result["warnings"][0]
+    assert "did not show the new issue" in result["warnings"][0]
     assert 7 * 60 <= sum(site.clock.sleeps) <= 8 * 60
     assert result["alert"] is None
 
 
-def test_the_preview_is_polled_until_it_answers(site):
-    site.statuses = [404, None, 200]
+def test_the_preview_is_polled_until_it_shows_the_issue(site):
+    site.statuses = [404, None, HOME_PAGE, 200]
 
     result = post_issue(RUN_DATE, site.reports)
 
     assert result["live"] is True
-    assert len(site.fetched) == 3
+    assert len(site.fetched) == 4
+
+
+def test_the_home_page_served_for_a_missing_path_is_not_the_issue(site):
+    site.statuses = [HOME_PAGE]
+
+    result = post_issue(RUN_DATE, site.reports)
+
+    assert result["status"] == "posted" and result["success"] is True
+    assert result["live"] is False
+    assert "did not show the new issue" in result["warnings"][0]
 
 
 # ── Limits ───────────────────────────────────────────────────────────────
@@ -1015,11 +1031,13 @@ def test_the_cli_exits_one_on_failure(site, capsys):
 # ── The preview probe ────────────────────────────────────────────────────
 
 
-def test_the_preview_probe_reads_the_status_of_a_real_response():
+def test_the_preview_probe_reads_the_body_of_a_real_response():
     class Pages(BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(200 if self.path == "/writing/here.html" else 404)
+            here = self.path == "/writing/here.html"
+            self.send_response(200 if here else 404)
             self.end_headers()
+            self.wfile.write(b"<p>here</p>" if here else b"<p>gone</p>")
 
         def log_message(self, *args):
             pass
@@ -1028,9 +1046,22 @@ def test_the_preview_probe_reads_the_status_of_a_real_response():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     try:
-        assert company_site._http_status(f"{base}/writing/here.html", 5) == 200
-        assert company_site._http_status(f"{base}/writing/missing.html", 5) == 404
+        assert company_site._page_text(f"{base}/writing/here.html", 5) == "<p>here</p>"
+        assert company_site._page_text(f"{base}/writing/missing.html", 5) is None
     finally:
         server.shutdown()
         server.server_close()
-    assert company_site._http_status(f"{base}/writing/here.html", 5) is None
+    assert company_site._page_text(f"{base}/writing/here.html", 5) is None
+
+
+def test_a_page_is_the_issue_only_when_its_canonical_link_names_the_path():
+    url = "https://preview.example/writing/mindpattern-2026-12-02.html"
+    issue = '<link rel="canonical" href="https://example.com/writing/mindpattern-2026-12-02.html">'
+
+    assert company_site._is_the_page(issue, url)
+    assert company_site._is_the_page(issue.replace('rel="canonical" ', "").replace(">", ' rel="canonical">'), url)
+    assert not company_site._is_the_page('<link rel="canonical" href="https://example.com/">', url)
+    assert not company_site._is_the_page(issue.replace("12-02", "12-01"), url)
+    assert not company_site._is_the_page('<a href="/writing/mindpattern-2026-12-02.html">next</a>', url)
+    assert not company_site._is_the_page(issue.replace("canonical", "next"), url)
+    assert not company_site._is_the_page(None, url)

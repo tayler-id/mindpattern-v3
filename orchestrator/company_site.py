@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import date
@@ -97,6 +97,7 @@ _STATUSES = {
 _BUCKET_VERDICT = {"pass": "passed", "skipping": "passed", "fail": "failed", "cancel": "failed"}
 
 _HTTP_TIMEOUT = 15
+_PROBE_BYTES = 64 * 1024
 
 # Tests replace these two to run the waits without waiting.
 _now = time.monotonic
@@ -504,20 +505,28 @@ def _merge(pulls: _PullRequests, pr_url: str, branch: str, commit: str) -> None:
     pulls.pr("merge", pr_url, "--squash", "--delete-branch", "--match-head-commit", commit)
 
 
-def _http_status(url: str, timeout: float) -> int | None:
+def _page_text(url: str, timeout: float) -> str | None:
+    """The start of the page, or None when the site gives no successful answer."""
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
-            return response.status
-    except urllib.error.HTTPError as exc:
-        return exc.code
+            return response.read(_PROBE_BYTES).decode("utf-8", "replace")
     except (OSError, ValueError):
         return None
+
+
+def _is_the_page(text: str | None, url: str) -> bool:
+    # The site answers a path that is not there with its home page and a 200, so
+    # the status proves nothing. A page names its own path in its canonical link.
+    if text is None:
+        return False
+    href = re.compile(rf'href="[^"]*{re.escape(urllib.parse.urlsplit(url).path)}"')
+    return any('rel="canonical"' in tag and href.search(tag) for tag in re.findall(r"<link\b[^>]*>", text))
 
 
 def _wait_until_live(url: str, budget: float, poll: float) -> bool:
     waited = _Deadline(budget)
     while True:
-        if _http_status(url, _HTTP_TIMEOUT) == 200:
+        if _is_the_page(_page_text(url, _HTTP_TIMEOUT), url):
             return True
         if waited.remaining() < poll:
             return False
@@ -599,7 +608,7 @@ def _post(result: dict, run_date: str, reports_dir: Path, dry_run: bool, timing:
     page = f"{PREVIEW_URL}/writing/mindpattern-{newest}.html"
     result["live"] = _wait_until_live(page, min(timing.live, deadline.remaining()), timing.live_poll)
     if not result["live"]:
-        result["warnings"].append(f"{page} did not answer 200 in time. The merge itself succeeded.")
+        result["warnings"].append(f"{page} did not show the new issue in time. The merge itself succeeded.")
 
 
 def post_issue(
