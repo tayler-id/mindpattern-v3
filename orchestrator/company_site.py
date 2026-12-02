@@ -435,14 +435,21 @@ def _close_older(pulls: _PullRequests, branch: str) -> list[str]:
     return warnings
 
 
+# GitHub refuses a pull request body over 65,536 characters. A morning can change
+# hundreds of story pages, so the body names the first few and counts the rest.
+_LISTED_PATHS = 40
+
+
 def _pull_request_body(config: _Config, newest: str | None, paths: list[str], skipped: list[dict]) -> str:
     lines = [
         f"The MindPattern morning run for {config.run_date} made this pull request.",
         f"The newest issue is {newest or 'unknown'}.",
         "",
-        "Changed paths:",
-        *[f"- `{path}`" for path in paths],
+        f"Changed paths ({len(paths)}):",
+        *[f"- `{path}`" for path in paths[:_LISTED_PATHS]],
     ]
+    if len(paths) > _LISTED_PATHS:
+        lines.append(f"- and {len(paths) - _LISTED_PATHS} more")
     # Dates only. A skip reason can quote a name the site does not publish.
     if skipped:
         lines += ["", "The site skipped these issues:", *[f"- {entry['date']}" for entry in skipped]]

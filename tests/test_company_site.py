@@ -551,6 +551,28 @@ def test_story_posts_and_the_list_of_every_issue_are_within_the_contract(site):
     assert f"public/{old_story}" not in tree and f"site/pages/{old_story}" not in tree
 
 
+def test_a_morning_that_changes_hundreds_of_pages_still_fits_in_a_pull_request_body(site):
+    """GitHub refuses a body over 65,536 characters, and the body used to name every path."""
+    stories = {
+        f"{root}/writing/stories/2026-12-01-{'a-long-story-slug-' * 5}{number:03d}.html": "story\n"
+        for root in ("site/pages", "public")
+        for number in range(300)
+    }
+    site.writes = {**NEW_ISSUE, **stories}
+    total = len(NEW_ISSUE) + len(stories)
+
+    result = post_issue(RUN_DATE, site.reports)
+
+    assert result["status"] == "posted", result["reason"]
+    create = site.said("gh pr create")[0]
+    body = create[create.index("--body") + 1]
+    assert len(body) < 65536
+    assert f"Changed paths ({total}):" in body
+    assert f"- and {total - 40} more" in body
+    committed = git(site.remote, "diff", "--name-only", "develop", site.pushed_branch()).splitlines()
+    assert len(committed) == total
+
+
 def test_a_day_that_is_already_posted_changes_nothing(site):
     """The idempotency boundary. After the merge lands on develop, a rerun finds no diff."""
     post_issue(RUN_DATE, site.reports)
