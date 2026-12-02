@@ -3014,6 +3014,7 @@ class ResearchPipeline:
                 if backfill is not None:
                     result["warmup_backfill"] = backfill
                     logger.info(f"Story disk backfill: {backfill}")
+                result["company_site"] = self._post_to_company_site()
             else:
                 logger.warning(f"Fly restart failed: {restart.get('error')}")
         else:
@@ -3030,6 +3031,35 @@ class ResearchPipeline:
             )
 
         return result
+
+    def _post_to_company_site(self) -> dict:
+        """Post the day's issue to the company site and return the step's result.
+
+        The copies on the company site link back to mindpattern.ai, so the
+        sync phase calls this only after the Fly sync and the restart have
+        both succeeded. Nothing here can fail the sync phase. A crash becomes
+        a failed result and an operator alert.
+        """
+        try:
+            from . import company_site
+
+            outcome = company_site.post_issue(
+                self.date_str, PROJECT_ROOT / "reports" / self.user_id
+            )
+        except Exception as exc:
+            logger.error(f"Company site post crashed: {exc}", exc_info=True)
+            outcome = {
+                "success": False, "posted": False, "status": "failed",
+                "reason": f"{type(exc).__name__}: {exc}",
+                "alert": (
+                    f":warning: The company site post for {self.date_str} crashed. "
+                    f"{type(exc).__name__}: {exc}"
+                ),
+            }
+        logger.info(f"Company site post: {outcome}")
+        if outcome.get("alert"):
+            self._send_alert(outcome["alert"])
+        return outcome
 
     def _warmup_backfill_snapshot(self) -> dict | None:
         """One bounded GET of the backend's warm-up status, backfill part only.

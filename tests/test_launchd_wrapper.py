@@ -1,5 +1,6 @@
 """Tests for run-launchd.sh scheduling guardrails."""
 
+import subprocess
 from pathlib import Path
 
 
@@ -29,3 +30,19 @@ def test_launchd_enables_site_story_writer_by_default():
     source = (PROJECT_ROOT / "run-launchd.sh").read_text()
 
     assert 'MP_SITE_STORY_WRITER="${MP_SITE_STORY_WRITER:-claude}"' in source
+
+
+def test_launchd_turns_on_the_company_site_post_unless_told_otherwise():
+    """Scheduled runs post to the company site. MP_COMPANY_SITE=off in the environment wins."""
+    source = (PROJECT_ROOT / "run-launchd.sh").read_text()
+    line = next(line for line in source.splitlines() if line.startswith("export MP_COMPANY_SITE="))
+
+    def exported(env):
+        script = f'{line}; printf %s "$MP_COMPANY_SITE"'
+        return subprocess.run(
+            ["/bin/bash", "-c", script], env=env, capture_output=True, text=True, check=True
+        ).stdout
+
+    assert exported({}) == "on"
+    assert exported({"MP_COMPANY_SITE": "off"}) == "off"
+    assert source.index(line) < source.index('run.py "${RUN_ARGS[@]}" "$@"')
