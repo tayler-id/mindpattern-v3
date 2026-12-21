@@ -31,11 +31,13 @@ primary_region = "sjc"
     soft_limit = 80
 
   [[http_service.checks]]
-    interval = 30000
+    # Units are required. Bare 30000 and 5000 are read as nanoseconds, which Fly
+    # raised to 1s each, so one slow second took the site out of rotation.
+    interval = "5s"
     grace_period = "10s"
     method = "GET"
     path = "/healthz"
-    timeout = 5000
+    timeout = "5s"
 
 [mounts]
   source = "mindpattern_data"
@@ -48,5 +50,9 @@ primary_region = "sjc"
   # warm crawl saturated the box hard enough that the sitemap could not
   # regenerate. A CLI scale does not rewrite this file, so leaving it at 2x
   # meant the next deploy would quietly undo the scale.
-  size = "shared-cpu-4x"
+  #
+  # performance-2x since 2026-11-09, about $66 a month: on shared-cpu-4x the
+  # hypervisor withheld 59% of the CPU and /healthz missed its deadline. Tayler
+  # wants a cheaper size later. Ask before changing it.
+  size = "performance-2x"
   memory = "4gb"
