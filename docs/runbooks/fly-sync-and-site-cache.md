@@ -107,6 +107,28 @@ curl -s https://mindpattern.fly.dev/api/warmup/status
 
 Never measure or warm while another crawl or a sync is running. The box has shared CPUs, and concurrent crawls have wedged it before.
 
+## When every request gets a 503
+
+Check whether the app is running before restarting anything.
+
+```sh
+curl -s -m 15 -w ' %{http_code}\n' https://mindpattern.fly.dev/healthz
+flyctl machine status 2863797f1e9328 -a mindpattern
+flyctl logs -a mindpattern --no-tail | grep -v healthz | tail -20
+```
+
+`could not find a good candidate within 40 attempts at load balancing` in the logs means the machine is up and Fly has stopped sending it traffic, because `/healthz` fails. Fly does not restart a machine for a failing check. `flyctl machine restart 2863797f1e9328 -a mindpattern` brings it back in about 10 seconds.
+
+`/healthz` answers 200 whenever the web server can answer. Its `bot` field says `stale` when the Slack socket has been down for two minutes. The bot process exits after five minutes without a socket, and `start.sh` starts a new one a minute later without touching the dashboard.
+
+## Incident, 2026-12-13 to 12-21
+
+`/healthz` returned 503 whenever the Slack bot's socket was down, on the assumption that Fly would restart the machine. Fly stopped routing to it instead, and the site has only this one machine. Gaps in `site_events.db` add up to about 122 hours in nine days. No visits were recorded in those hours. The nightly sync restart ended most of the gaps, and the socket dropped again later the same day.
+
+The homepage made it look worse. Since 2026-12-11 it has been an ISR page, and it caught every backend error and cached the empty result.
+
+Not known: why the Slack SDK stopped reconnecting. In the 60 seconds of logs saved before the restart it logged no reconnect error, which fits a hung monitor thread. The bot now logs `slack_sdk.socket_mode` at INFO, so the next drop will show the reason.
+
 ## Incident, 2026-10-17 to 10-22
 
 Crawler requests filled the 3 GB volume through the disk cache. With 0 bytes free, every sync failed for six days. That was the six daily runs plus 47 launchd retries, each retry spending about 20 minutes in SFTP fallbacks. The dashboard never received a complete memory.db after Oct 16. Vercel still held copies of Oct 17 to 19 stories rendered before the recovery, so some story files did reach the volume on failed days. Recovery took one `rm` of the three fingerprint-keyed cache directories (2.2 GB) and one sync-only run, whose HTTPS upload finished in 28 seconds. The fix added the 1 GiB floor on cache writes and the post-extract delete of invalidated entries.

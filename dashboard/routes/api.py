@@ -3996,11 +3996,13 @@ async def get_skill_domains(user: str = Query("ramsay")):
 
 @router.get("/healthz")
 async def health():
-    """Public: health check.
+    """Public: health check for the web server alone.
 
-    On Fly (FLY_APP_NAME set) a stale bot heartbeat returns 503 so the
-    failing health check restarts the machine — a dead Socket Mode
-    connection must not look healthy (M0 task 12).
+    A stale bot heartbeat is reported in the body and never fails the check.
+    Fly does not restart a machine whose check fails, it stops routing to it,
+    and the site has one machine. Until 2026-12-21 this returned 503 for a dead
+    bot, which hid the site for about 120 hours in nine days. The bot now exits
+    by itself (slack_bot/bot.py) and start.sh restarts it.
     """
     db_ok = False
     conn = get_memory_db()
@@ -4013,19 +4015,12 @@ async def health():
         finally:
             conn.close()
 
-    bot_stale = bot_heartbeat_stale()
-    body = {
+    return {
         "status": "ok" if db_ok else "degraded",
         "timestamp": datetime.now().isoformat(),
         "database": "connected" if db_ok else "unavailable",
-        "bot": "stale" if bot_stale else "alive",
+        "bot": "stale" if bot_heartbeat_stale() else "alive",
     }
-
-    if bot_stale and os.environ.get("FLY_APP_NAME"):
-        body["status"] = "bot-dead"
-        return JSONResponse(status_code=503, content=body)
-
-    return body
 
 
 # ── Private endpoints (require auth) ────────────────────────────

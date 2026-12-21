@@ -1,7 +1,7 @@
 """M0 Task 12 — bot hardening.
 
 Fail-closed owner check, redelivered-event dedup, executor dispatch,
-and the bot heartbeat that fails /healthz when the socket dies silently.
+the bot heartbeat that /healthz reports, and the exit after a lost socket.
 """
 
 import os
@@ -138,13 +138,16 @@ class TestHealthzBotLiveness:
 
         return TestClient(app)
 
-    def test_stale_heartbeat_on_fly_returns_503(self, tmp_path, monkeypatch):
+    def test_stale_heartbeat_on_fly_keeps_the_site_in_rotation(self, tmp_path, monkeypatch):
+        """Fly answers a failing check by routing away from the machine, and the
+        site has only one. December 2026: a dropped Slack socket hid the
+        dashboard for about 120 hours in nine days."""
         monkeypatch.setenv("MP_BOT_HEARTBEAT_PATH", str(tmp_path / "missing"))
         monkeypatch.setenv("FLY_APP_NAME", "mindpattern")
         with self._client() as client:
             resp = client.get("/healthz")
-        assert resp.status_code == 503
-        assert resp.json()["status"] == "bot-dead"
+        assert resp.status_code == 200
+        assert resp.json()["bot"] == "stale"
 
     def test_fresh_heartbeat_on_fly_returns_200(self, tmp_path, monkeypatch):
         hb = tmp_path / "bot-heartbeat"
@@ -164,3 +167,60 @@ class TestHealthzBotLiveness:
             resp = client.get("/healthz")
         assert resp.status_code == 200
         assert resp.json()["bot"] == "stale"
+
+
+class _Clock:
+    """time.monotonic and time.sleep that move together, with no real waiting."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class TestDisconnectWatchdog:
+    def _watch(self, monkeypatch, tmp_path, connected):
+        """Run the watch loop with `connected(now)` as the socket state."""
+        from slack_bot import bot as bot_mod
+
+        monkeypatch.setenv("MP_BOT_HEARTBEAT_PATH", str(tmp_path / "hb"))
+        clock = _Clock()
+        monkeypatch.setattr(bot_mod.time, "monotonic", clock.monotonic)
+        monkeypatch.setattr(bot_mod.time, "sleep", clock.sleep)
+        bot = make_bot()
+        bot.socket_client = MagicMock()
+        bot.socket_client.is_connected.side_effect = lambda: connected(clock.now)
+        bot._watch_connection(until=3600)
+        return clock.now
+
+    def test_gives_up_after_the_grace_period(self, monkeypatch, tmp_path):
+        from slack_bot.bot import DISCONNECT_EXIT_SECONDS
+
+        stopped = self._watch(monkeypatch, tmp_path, lambda now: False)
+        assert DISCONNECT_EXIT_SECONDS <= stopped <= DISCONNECT_EXIT_SECONDS + 30
+
+    def test_a_brief_drop_does_not_exit(self, monkeypatch, tmp_path):
+        """Slack closes sockets routinely and the SDK reconnects by itself."""
+        stopped = self._watch(monkeypatch, tmp_path, lambda now: not 600 <= now < 780)
+        assert stopped >= 3600
+
+    def test_separate_short_drops_do_not_add_up(self, monkeypatch, tmp_path):
+        stopped = self._watch(monkeypatch, tmp_path, lambda now: (now // 120) % 2 == 0)
+        assert stopped >= 3600
+
+    def test_run_exits_the_process_when_the_watch_gives_up(self, monkeypatch, tmp_path):
+        """os._exit, because a hung SDK or handler thread would block sys.exit."""
+        from slack_bot import bot as bot_mod
+
+        monkeypatch.setenv("MP_BOT_HEARTBEAT_PATH", str(tmp_path / "hb"))
+        exits = []
+        monkeypatch.setattr(bot_mod.os, "_exit", exits.append)
+        bot = make_bot()
+        bot.socket_client = MagicMock()
+        monkeypatch.setattr(bot, "_watch_connection", lambda: None)
+        bot.run()
+        assert exits == [1]
