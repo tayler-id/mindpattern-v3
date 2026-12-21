@@ -10,7 +10,7 @@ A request for `/s/<slug>`, `/e/<slug>`, `/f/<id>` or `/source/<domain>` on mindp
 
 1. **Vercel ISR.** Each page has a day-long TTL. After it expires, Vercel serves the old copy (`x-vercel-cache: STALE`) and re-renders in the background, so a reader only waits on a page Vercel has never rendered (`MISS`). A Vercel deploy drops the whole ISR cache.
 2. **Backend memory cache.** `_PUBLIC_RESPONSE_CACHE` in `api.py`, 4,096 entries, keyed by the data fingerprint. Any restart empties it. The fingerprint is the newest mtime across the story trees and memory.db, so every sync moves it.
-3. **Disk cache on the volume.** `/data/ramsay/site-cache/{stories,entities,findings,related}/`, one JSON file per slug, written the first time anything requests that slug. Story entries key on their own source file and survive a sync. Entity, finding and related entries key on the data fingerprint, so a sync turns every one of them into a permanent miss. The upload endpoint deletes those three directories after it extracts a bundle.
+3. **Disk cache on the volume.** `/data/ramsay/site-cache/{stories,entities,findings,related}/`, one JSON file per slug, written the first time anything requests that slug. Story entries key on their own source file and survive a sync. Entity, finding and related entries key on the data fingerprint, so a sync turns every one of them into a permanent miss. Both upload routes delete those three directories once the new data has landed.
 4. **Live compute.** Reads memory.db and the story JSON on the volume.
 
 Measured 2026-10-22 after a sync, serial requests:
@@ -32,6 +32,8 @@ The story disk backfill at boot is off (`MP_WARMUP_BACKFILL_MINUTES=0` in fly.to
 1. POST the bundle to `/api/sync/bundle`. The endpoint spools it to a temp file on `/data`, checks the sha256, extracts it, and deletes the stale entity, finding and related disk entries.
 2. If that fails, `flyctl ssh sftp` the bundle, falling back to 1 MB chunks. Then extract over SSH.
 3. If the extract fails, SFTP the reports and both databases one file at a time and check each landed at its local size.
+
+Steps 2 and 3 finish by deleting the stale disk entries over SSH. If that delete fails, the sync still succeeds and logs `Could not delete stale page copies`.
 
 On success the runner restarts the app, which empties the memory cache, then calls `warm_public_site(scope="changed")`. That purges and re-crawls up to 200 of the day's paths (stories, sources, arcs, entities, findings) in waves of 10 with a 10-minute budget. On 2026-10-22 it warmed 126 paths in four minutes with none failing.
 
@@ -126,6 +128,8 @@ flyctl logs -a mindpattern --no-tail | grep -v healthz | tail -20
 `/healthz` returned 503 whenever the Slack bot's socket was down, on the assumption that Fly would restart the machine. Fly stopped routing to it instead, and the site has only this one machine. Gaps in `site_events.db` add up to about 122 hours in nine days. No visits were recorded in those hours. The nightly sync restart ended most of the gaps, and the socket dropped again later the same day.
 
 The homepage made it look worse. Since 2026-12-11 it has been an ISR page, and it caught every backend error and cached the empty result.
+
+The outage also stopped the site saving pages. On Dec 17, 18, 20 and 21 it was down when the morning sync ran, so the HTTPS upload failed with `BrokenPipeError` and the sync fell back to flyctl. That route did not delete stale disk entries then. 657 MB of them (26,001 files) built up, free space reached the 1 GiB floor on Dec 20, and `write_body` refused every new entry until the three directories were deleted by hand on Dec 21. Free space went from 1,018 MB to 1.7 GB. If `BrokenPipeError` shows up and the volume has room, check whether the site is reachable.
 
 Not known: why the Slack SDK stopped reconnecting. In the 60 seconds of logs saved before the restart it logged no reconnect error, which fits a hung monitor thread. The bot now logs `slack_sdk.socket_mode` at INFO, so the next drop will show the reason.
 
