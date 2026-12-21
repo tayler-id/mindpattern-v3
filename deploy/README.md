@@ -20,7 +20,9 @@ Steps, in order: `python3.11 -m py_compile` over the eight packages the
 Dockerfile copies (`dashboard/ orchestrator/ slack_bot/ social/ core/ memory/
 policies/ agents/`; Fly runs 3.11, the venv is 3.14), `pytest tests/ -q`, `flyctl
 deploy --strategy immediate`, poll `/healthz` until the machine answers, poll
-`/api/warmup/status` until the phase leaves `running`, print any `incomplete`
+`/api/warmup/status` until the new machine's phase leaves `running` (the old
+machine keeps answering for a few seconds after `flyctl` returns, so the script
+waits for a new `started_at`), print any `incomplete`
 warm-up steps, then `python3 -m orchestrator.sync warm`. A warm-only run skips
 the compile gate and the tests: it ships nothing.
 
@@ -56,6 +58,12 @@ Set the same value in two places:
 
 Unset, the pipeline logs a warning, skips the purge, and the site falls back
 to its hour-long TTL. The publish still succeeds; readers just wait.
+
+## Sync failures and the Fly volume
+
+The daily sync, the four cache layers behind a reader's click, the volume's
+space budget, and the recovery steps for a full volume or a spinning page are
+in [docs/runbooks/fly-sync-and-site-cache.md](../docs/runbooks/fly-sync-and-site-cache.md).
 
 ## launchd agents (macOS)
 

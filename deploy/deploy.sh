@@ -34,6 +34,7 @@ CRAWL_BUDGET_MINUTES="20"
 RUN_DEPLOY=1
 RUN_TESTS=1
 SCOPE=""
+OLD_WARMUP=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -75,6 +76,13 @@ FLYCTL="$(command -v flyctl || true)"
 
 step() { printf '\n== %s\n' "$1"; }
 
+# One field of the backend's warm-up status, or nothing if it does not answer.
+warmup_field() {
+  curl -fsS --max-time 20 "$BACKEND_URL/api/warmup/status" 2>/dev/null \
+    | "$PY" -c 'import json,sys; print((json.load(sys.stdin) or {}).get(sys.argv[1]) or "")' "$1" \
+    2>/dev/null || true
+}
+
 # 1. Gates. Fly runs Python 3.11; the local venv is 3.14, so syntax that only
 #    parses here would crash the machine on boot. Both gates are about what
 #    gets shipped, so a warm-only run skips them: it ships nothing, and an
@@ -95,7 +103,9 @@ if [ "$RUN_DEPLOY" = "1" ]; then
     "$PY" -m pytest tests/ -q
   fi
 
-  # 2. Ship.
+  # 2. Ship. flyctl returns before the old machine stops answering, so remember
+  #    its warm-up: a status with the same start time is still the old machine.
+  OLD_WARMUP="$(warmup_field started_at)"
   step "fly deploy ($APP, strategy=$STRATEGY)"
   "$FLYCTL" deploy -a "$APP" --strategy "$STRATEGY"
 fi
@@ -116,9 +126,14 @@ echo "healthz ok"
 step "waiting for backend warm-up"
 last=""
 while :; do
-  phase="$(curl -fsS --max-time 20 "$BACKEND_URL/api/warmup/status" 2>/dev/null \
-    | "$PY" -c 'import json,sys; print((json.load(sys.stdin) or {}).get("phase","unknown"))' \
-    2>/dev/null || echo unreachable)"
+  started="$(warmup_field started_at)"
+  if [ -z "$started" ]; then
+    phase="unreachable"
+  elif [ "$started" = "$OLD_WARMUP" ]; then
+    phase="old machine still answering"
+  else
+    phase="$(warmup_field phase)"
+  fi
   if [ "$phase" != "$last" ]; then
     echo "phase: $phase"
     last="$phase"

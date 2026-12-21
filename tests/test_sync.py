@@ -15,6 +15,7 @@ import pytest
 
 from orchestrator.sync import (
     FLYCTL,
+    _drop_stale_copies_command,
     _fly_sftp_put,
     _fly_ssh,
     _put_and_verify,
@@ -611,6 +612,79 @@ class TestSyncToFly:
         assert result["bytes_uploaded"] > 0
         assert result["files_included"] > 0
         assert result["error"] is None
+
+    @pytest.mark.parametrize("bundle_lands", [True, False])
+    @patch("orchestrator.sync._fly_sftp_put")
+    @patch("orchestrator.sync._fly_ssh")
+    @patch("orchestrator.sync.upload_bundle")
+    @patch("orchestrator.sync.subprocess.run")
+    def test_the_backup_route_deletes_the_page_copies_it_made_stale(
+        self, mock_subprocess, mock_upload, mock_ssh, mock_sftp, data_tree, bundle_lands
+    ):
+        """Only the HTTPS endpoint used to do this. Four syncs over flyctl
+        (2026-12-17 to 12-21) left 657 MB of dead copies on the volume, which
+        pushed it to its reserve and stopped the site saving any new page."""
+        mock_subprocess.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="", stderr="")
+        mock_upload.return_value = {"success": True, "error": None}
+        mock_sftp.return_value = True
+        mock_ssh.side_effect = (
+            _ssh_success_with_uploaded_bundle_size(mock_upload)
+            if bundle_lands
+            else _ssh_bundle_truncated_then_fallback_sizes(data_tree)
+        )
+
+        result = sync_to_fly(
+            data_tree["user_id"], data_tree["data_dir"], app_name="testapp")
+
+        assert result["success"] is True
+        commands = [c.args[1] for c in mock_ssh.call_args_list]
+        drop = _drop_stale_copies_command(data_tree["user_id"])
+        assert commands.count(drop) == 1
+        landed = [i for i, c in enumerate(commands) if "tar xzf" in c or "memory.db-wal" in c]
+        assert commands.index(drop) > max(landed), "copies dropped before the new data landed"
+
+    @patch("orchestrator.sync._fly_sftp_put")
+    @patch("orchestrator.sync._fly_ssh")
+    @patch("orchestrator.sync.upload_bundle")
+    @patch("orchestrator.sync.subprocess.run")
+    def test_a_failed_copy_cleanup_does_not_fail_the_sync(
+        self, mock_subprocess, mock_upload, mock_ssh, mock_sftp, data_tree, caplog
+    ):
+        """The data landed. Reporting failure would upload it all again."""
+        mock_subprocess.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="", stderr="")
+        mock_upload.return_value = {"success": True, "error": None}
+        base = _ssh_success_with_uploaded_bundle_size(mock_upload)
+
+        def _respond(app_name, cmd, timeout=60):
+            if "site-cache" in cmd:
+                return {"success": False, "output": "", "error": "Directory not empty"}
+            return base(app_name, cmd, timeout)
+
+        mock_ssh.side_effect = _respond
+        result = sync_to_fly(
+            data_tree["user_id"], data_tree["data_dir"], app_name="testapp")
+
+        assert result["success"] is True
+        assert "Directory not empty" in caplog.text
+
+    def test_the_copy_cleanup_leaves_stories_and_data_alone(self, tmp_path):
+        """Runs the real command against a stand-in for /data."""
+        user = tmp_path / "ramsay"
+        for kind in ("entities", "findings", "related", "stories"):
+            (user / "site-cache" / kind).mkdir(parents=True)
+            (user / "site-cache" / kind / "x.json").write_text("{}")
+        (user / "memory.db").write_text("db")
+
+        cmd = _drop_stale_copies_command("ramsay")
+        assert "/data/" in cmd
+        done = subprocess.run(["sh", "-c", cmd.replace("/data/", f"{tmp_path}/")])
+
+        assert done.returncode == 0
+        assert [p.name for p in (user / "site-cache").iterdir()] == ["stories"]
+        assert (user / "site-cache" / "stories" / "x.json").read_text() == "{}"
+        assert (user / "memory.db").read_text() == "db"
 
     def test_missing_db_returns_error(self, tmp_path):
         """sync_to_fly fails immediately if memory.db does not exist."""

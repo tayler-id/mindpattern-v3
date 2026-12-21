@@ -162,8 +162,9 @@ def record_fact(db: sqlite3.Connection, fact: ExtractedFact, episode_id: int) ->
   owner check + event dedup; remove Bash from research-agent tools (C6); Fly→Mac write-back:
   Fly-side events (phone posts, reactions) append to a journal the pipeline ingests at INIT, and
   SYNC ships a `Connection.backup()` snapshot instead of a live-file tar; **bot heartbeat wired
-  into `/healthz`** so a dead Socket Mode connection fails the Fly health check and auto-restarts
-  (root cause of the 2026-06-11 silent-bot outage).
+  into `/healthz`** so a dead Socket Mode connection shows up there (root cause of the 2026-06-11
+  silent-bot outage). Changed 2026-12-21: it is reported and no longer fails the check, because Fly
+  answers a failing check by routing away from the machine, not by restarting it.
 - **M1 — Knowledge graph:** the 4-stage pipeline (typed extract → resolve → upsert/invalidate →
   weekly consolidate) as a new KG_UPDATE phase; `kg` CLI; backfill from ALL 13,894 historical
   findings (batched over nights — resolved Q2); **Obsidian-style vault export** (one page per

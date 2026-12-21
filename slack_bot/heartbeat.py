@@ -3,8 +3,10 @@
 The 2026-06-11 outage root cause: the Socket Mode connection died while the
 process stayed alive, so Fly saw a healthy machine and never restarted it.
 The bot now touches a heartbeat file every 30s ONLY while the socket is
-connected; /healthz returns 503 when the file goes stale, which fails the
-Fly health check and triggers a machine restart.
+connected, and /healthz reports a stale file as `"bot": "stale"`. The status
+stays 200: a 503 made Fly stop routing to the machine, which took the website
+down with the bot (December 2026). Recovery is the bot's own job, see
+`_watch_connection` in bot.py.
 
 This module must stay import-light (no slack_sdk) — the dashboard imports it.
 """

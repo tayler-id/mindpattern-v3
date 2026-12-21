@@ -18,6 +18,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dashboard.site_cache import SYNC_INVALIDATED_KINDS
+
 log = logging.getLogger(__name__)
 
 
@@ -374,6 +376,13 @@ def sync_to_fly(
             f"{user_id}/traces.db-wal {user_id}/traces.db-shm",
         )
 
+    # The HTTPS endpoint does this itself. Skipping it here let four flyctl
+    # syncs in a row (2026-12-17 to 12-21) fill the volume to its reserve, and
+    # the site stopped saving pages. The data has landed, so a failure only warns.
+    drop_result = _fly_ssh(app_name, _drop_stale_copies_command(user_id))
+    if not drop_result["success"]:
+        log.warning("Could not delete stale page copies: %s", drop_result["error"])
+
     # Clean up local bundle
     bundle_path.unlink(missing_ok=True)
 
@@ -567,6 +576,13 @@ def _extract_command(remote_bundle: str, user_id: str) -> str:
         f"cd /data && rm -f {sidecars} "
         f"&& tar xzf {remote_bundle} "
         f"&& rm -f {remote_bundle}"
+    )
+
+
+def _drop_stale_copies_command(user_id: str) -> str:
+    """Shell to delete the saved page copies a landed sync made stale."""
+    return "rm -rf " + " ".join(
+        f"/data/{user_id}/site-cache/{kind}" for kind in SYNC_INVALIDATED_KINDS
     )
 
 

@@ -33,6 +33,11 @@ from slack_bot.registry import _keychain_get, build_handlers
 # seen event ids for this long so a redelivery is processed exactly once.
 EVENT_DEDUP_TTL_SECONDS = 300
 
+# How long the socket may stay down before the process gives up. The SDK
+# reconnects by itself within seconds after a routine close. In December 2026
+# it sat disconnected for hours instead, and only a new process fixed it.
+DISCONNECT_EXIT_SECONDS = 300
+
 logger = logging.getLogger("slack_bot")
 
 # Mutex to prevent Claude CLI collisions with the daily pipeline
@@ -50,8 +55,11 @@ def _setup_logging():
     )
     logging.getLogger("slack_bot").setLevel(logging.INFO)
     logging.getLogger("slack_bot").addHandler(handler)
-    # Quiet the slack_sdk logger
+    # Quiet the slack_sdk logger, except for the socket: its INFO lines say why
+    # a session closed and whether the reconnect worked.
     logging.getLogger("slack_sdk").setLevel(logging.WARNING)
+    logging.getLogger("slack_sdk.socket_mode").setLevel(logging.INFO)
+    logging.getLogger("slack_sdk").addHandler(handler)
 
 
 def _get_owner_user_id(client: WebClient) -> str:
@@ -226,8 +234,8 @@ class MindPatternBot:
         self.socket_client.socket_mode_request_listeners.append(self._handle_event)
 
         # Touch BEFORE connecting: the heartbeat file persists on the Fly
-        # volume, so a stale leftover from before a restart must not 503
-        # the machine into a restart loop while we reconnect.
+        # volume, so a leftover from before a restart would report the bot
+        # as stale while it is still connecting.
         heartbeat.touch()
 
         logger.info("Connecting to Slack via Socket Mode...")
@@ -235,22 +243,38 @@ class MindPatternBot:
         logger.info("Connected. Listening for messages.")
         heartbeat.touch()
 
-        # Keep the process alive; heartbeat ONLY while the socket is
-        # actually connected, so a silently dead connection goes stale
-        # and /healthz fails the Fly health check (2026-06-11 outage).
         try:
-            while True:
-                time.sleep(heartbeat.TOUCH_INTERVAL_SECONDS)
-                if self.socket_client.is_connected():
-                    heartbeat.touch()
-                else:
-                    logger.warning(
-                        "Socket Mode disconnected — heartbeat withheld "
-                        "(healthz will go stale and Fly will restart)"
-                    )
+            self._watch_connection()
         except KeyboardInterrupt:
             logger.info("Shutting down...")
             self.socket_client.close()
+            return
+
+        # os._exit: a hung SDK or handler thread would keep sys.exit waiting,
+        # and that hang is the thing being recovered from.
+        logging.shutdown()
+        os._exit(1)
+
+    def _watch_connection(self, until: float | None = None) -> None:
+        """Touch the heartbeat while connected; return once the socket is lost.
+
+        `until` stops the loop at that monotonic time, for tests.
+        """
+        last_connected = time.monotonic()
+        while until is None or time.monotonic() < until:
+            time.sleep(heartbeat.TOUCH_INTERVAL_SECONDS)
+            if self.socket_client.is_connected():
+                last_connected = time.monotonic()
+                heartbeat.touch()
+                continue
+            down = time.monotonic() - last_connected
+            if down >= DISCONNECT_EXIT_SECONDS:
+                logger.error(
+                    "Socket Mode disconnected for %.0fs, exiting so start.sh "
+                    "starts a new bot process", down,
+                )
+                return
+            logger.warning("Socket Mode disconnected for %.0fs, heartbeat withheld", down)
 
 
 def main():
